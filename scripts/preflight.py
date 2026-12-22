@@ -17,6 +17,8 @@ def check(root=ROOT):
                 "lib/camera-window.js", "lib/robot-view.js",
                 "vendor/three.module.js", "vendor/three.core.js",
                 "scripts/board_agent.py", "scripts/board_bridge.py", "scripts/board_camera.py"]
+    if sys.platform == "win32":
+        required += ["launch.py", "scripts/windows_runtime.py", "scripts/windows_askpass.sh", "log_stream.py"]
     missing = [name for name in required if not (root / name).is_file() or not (root / name).stat().st_size]
     if missing:
         raise ValueError("运行文件缺失，请重新拉取完整仓库：" + ", ".join(missing))

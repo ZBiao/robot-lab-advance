@@ -56,7 +56,13 @@ def valid_host(host: str) -> bool:
 def local_subnets(max_hosts: int = 1024) -> list[ipaddress.IPv4Network]:
     """Read macOS/Linux IPv4 LANs; skip down, loopback, point-to-point and oversized networks."""
     addresses = []
-    if sys.platform.startswith("linux"):
+    if sys.platform == "win32":
+        import windows_runtime
+        try:
+            addresses = windows_runtime.addresses()
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError) as exc:
+            raise BoardError("无法读取 Windows 网卡，请检查 PowerShell 或手动输入主板 IP") from exc
+    elif sys.platform.startswith("linux"):
         try:
             result = subprocess.run(["ip", "-j", "-4", "addr", "show"], capture_output=True,
                                     text=True, check=True, timeout=5)
@@ -168,7 +174,7 @@ class BoardLink:
         remote = "hostname; tr -d '\\0' </proc/device-tree/model 2>/dev/null; echo; { test -S /run/robotd.sock || test -x /opt/robot/daemon/current/bin/robotd; } && echo ROBOTD"
         try:
             done = subprocess.run(self.ssh_args(host, remote, connect_timeout=3), stdin=subprocess.DEVNULL,
-                                  capture_output=True, timeout=8)
+                                  capture_output=True, timeout=8, **self.ssh_options(host))
         except subprocess.TimeoutExpired:
             return None
         if done.returncode == 0:
@@ -203,6 +209,8 @@ class BoardLink:
 
     # ---- ssh ----
     def _master_ready(self, host: str) -> bool:
+        if sys.platform == "win32":
+            return False  # select() restarts the bridge after authentication.
         try:
             return subprocess.run(["ssh", "-O", "check", *COMMON, f"{USER}@{host}"],
                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=5).returncode == 0
@@ -213,6 +221,21 @@ class BoardLink:
         """Open (or reuse) the ControlMaster for host; raise AuthRequired or BoardError."""
         lock = self.master_locks.setdefault(host, threading.Lock())
         with lock:
+            if sys.platform == "win32":
+                # Windows OpenSSH has no Unix ControlMaster socket. Verify the
+                # credentials before starting a long-lived stream.
+                try:
+                    check = subprocess.run(self.ssh_args(host, "true"), stdin=subprocess.DEVNULL,
+                                           capture_output=True, timeout=15, **self.ssh_options(host))
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    raise BoardError(f"无法连接 {host}，请检查 SSH 客户端和网络") from exc
+                if check.returncode == 0:
+                    return
+                message = check.stderr.decode("utf-8", "replace").strip()
+                if "Permission denied" in message or "Too many authentication failures" in message:
+                    self.passwords.pop(host, None)
+                    raise AuthRequired(f"{USER}@{host} 认证失败")
+                raise BoardError(message.splitlines()[-1] if message else f"无法连接 {host}")
             if self._master_ready(host):
                 return
             env = dict(os.environ)
@@ -241,13 +264,30 @@ class BoardLink:
             raise BoardError(message.splitlines()[-1] if message else f"无法连接 {host}")
 
     def ssh_args(self, host: str, remote: str, connect_timeout: int = 4) -> list[str]:
+        if sys.platform == "win32":
+            import windows_runtime
+            password = host in self.passwords
+            try:
+                client = windows_runtime.ssh_client(password)
+            except OSError as exc:
+                raise BoardError(str(exc)) from exc
+            auth = "NumberOfPasswordPrompts=1" if password else "BatchMode=yes"
+            return [client, "-T", "-o", "StrictHostKeyChecking=accept-new",
+                    "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
+                    "-o", f"ConnectTimeout={connect_timeout}", "-o", auth, f"{USER}@{host}", remote]
         # Rides the board's master when there is one; otherwise a plain key-only attempt.
         return ["ssh", *COMMON, "-o", f"ConnectTimeout={connect_timeout}", "-o", "BatchMode=yes", f"{USER}@{host}", remote]
+
+    def ssh_options(self, host: str) -> dict:
+        if sys.platform == "win32":
+            import windows_runtime
+            return windows_runtime.options(self.passwords.get(host))
+        return {}
 
     def run(self, host: str, remote: str, timeout: float = 25, input: bytes | None = None) -> subprocess.CompletedProcess:
         self.ensure_master(host)
         return subprocess.run(self.ssh_args(host, remote), input=input, capture_output=True, timeout=timeout,
-                              **({} if input is not None else {"stdin": subprocess.DEVNULL}))
+                              **self.ssh_options(host), **({} if input is not None else {"stdin": subprocess.DEVNULL}))
 
     # ---- selection and the streaming bridge ----
     def select(self, host: str, password: str | None = None) -> str | None:
@@ -316,7 +356,7 @@ class BoardLink:
             with board_bridge.AGENT.open("rb") as script:
                 proc = subprocess.Popen(self.ssh_args(host, "exec python3 -u -"), stdin=script,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                                        encoding="utf-8", errors="replace", bufsize=1)
+                                        encoding="utf-8", errors="replace", bufsize=1, **self.ssh_options(host))
             with self.lock:
                 if not self._live(generation):
                     proc.terminate()
@@ -426,7 +466,7 @@ class CameraFeed:
             if not self._current(generation):
                 return self.status()  # closed or board switched while waiting for release
             proc = subprocess.Popen(self.link.ssh_args(host, camera_command(scale, fps, format)), stdin=subprocess.PIPE,
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **self.link.ssh_options(host))
             self.proc, self.host = proc, host
             self.format = format
             self.state, self.message = "starting", "正在打开摄像头…"

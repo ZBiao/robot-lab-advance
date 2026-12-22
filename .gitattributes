@@ -1,0 +1,2 @@
+scripts/windows_askpass.sh text eol=lf
+*.bat text eol=crlf

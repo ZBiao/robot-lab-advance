@@ -250,6 +250,42 @@ def validate_faces(faces) -> None:
             raise ValueError("landmarks must be up to 98 number pairs")
 
 
+def query_board_heading(link):
+    """Read an initial pose without replaying any board commands."""
+    host = link.current
+    missing = {"board_ip": host, "angle_deg": None, "source": None}
+    if not host:
+        return missing
+    try:
+        result = link.run(host, "robotctl robot action-status --json", timeout=4)
+        if result.returncode == 0:
+            try:
+                status = json.loads(result.stdout)
+            except ValueError:
+                status = None
+            base = status.get("base") if isinstance(status, dict) else None
+            if isinstance(base, dict):
+                pos, age = base.get("loc_pos"), base.get("age_ms")
+                if (type(pos) in (int, float) and 1 <= pos <= 360
+                        and type(age) in (int, float) and 0 <= age <= 1000
+                        and base.get("error_flag") == 0 and base.get("state") in (0, 1, 2)):
+                    return {"board_ip": host, "angle_deg": pos, "source": "base",
+                            "moving": base["state"] == 1 or status.get("base_moving") is True}
+        if link.current != host:
+            return missing
+        result = link.run(host, "journalctl -b -u voiced --no-pager -o cat -r -n 1 "
+                                "-g 'DOA base turn submitted'", timeout=4)
+        if result.returncode == 0:
+            record = board_agent.parse_tracing(result.stdout.decode("utf-8", errors="replace"))
+            if record and record["msg"] == "DOA base turn submitted":
+                angle = float(record["fields"].get("src_global_deg", "nan"))
+                if 0 <= angle <= 360:
+                    return {"board_ip": host, "angle_deg": angle, "source": "doa"}
+    except (board_link.BoardError, OSError, subprocess.TimeoutExpired, ValueError):
+        pass
+    return missing
+
+
 def query_board_status(link):
     host = link.current
     if not host:
@@ -480,12 +516,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed_host():
             return self.reply(403, {"ok": False, "error": "Local host only"}, head)
         path = unquote(urlsplit(self.path).path)
+        if sys.platform == "win32" and ("\\" in path or ":" in path or path.startswith("//")):
+            return self.reply(400, {"ok": False, "error": "Invalid Windows asset path"}, head)
         if "\x00" in path:
             return self.reply(400, {"ok": False, "error": "Invalid path"}, head)
         if path == "/api/health":
             return self.reply(200, self.server.hub.health(), head)
         if path == "/api/board/status":
             return self.reply(200, query_board_status(self.server.link), head)
+        if path == "/api/board/heading":
+            return self.reply(200, query_board_heading(self.server.link), head)
         if path == "/api/boards":
             return self.reply(200, self.server.link.listing(), head)
         if path == "/api/boards/scan":
@@ -595,6 +635,8 @@ class Handler(BaseHTTPRequestHandler):
             status = 206
         self.send_response(status)
         content_type = mimetypes.guess_type(str(file))[0] or "application/octet-stream"
+        if sys.platform == "win32" and file.suffix.lower() in (".js", ".mjs"):
+            content_type = "text/javascript"
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(max(0, end - start + 1)))
         self.send_header("Accept-Ranges", "bytes")
@@ -663,6 +705,9 @@ def main():
     if args.no_board:
         server.link.current = None  # keep the saved selection on disk intact
     server.link.start_bridge()
+    if sys.platform == "win32":
+        import windows_runtime
+        threading.Thread(target=windows_runtime.watch_stop, args=(server,), daemon=True).start()
     print(f"Robot simulator: http://127.0.0.1:{args.port}  board={server.link.current or '未选择'}", flush=True)
     print("Board events come over ssh; source labels do not verify hardware. Ctrl-C to stop.", flush=True)
     try:

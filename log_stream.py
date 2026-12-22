@@ -139,8 +139,9 @@ def stream(handler, command, host):
             proc.stdout.close()
     try:
         for label, remote in tasks:
+            options = link.ssh_options(host) if hasattr(link, 'ssh_options') else {}
             proc = subprocess.Popen(link.ssh_args(host, 'exec python3 -u -c ' + shlex.quote(REMOTE) + ' ' + shlex.quote(remote)),
-                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **options)
             processes.append(proc)
             thread = threading.Thread(target=read, args=(proc, label), daemon=True)
             threads.append(thread)

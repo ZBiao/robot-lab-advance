@@ -28,7 +28,8 @@ def update(root=ROOT):
     subprocess.run(["git", "-C", str(root), "pull", "--ff-only"], check=True)
     subprocess.run([sys.executable, str(root / "scripts/preflight.py")], check=True)
     print("更新已拉取，正在重启后台服务……", flush=True)
-    subprocess.run([sys.executable, str(root / "scripts/local_service.py"), "restart"], check=True)
+    launcher = "launch.py" if sys.platform == "win32" else "scripts/local_service.py"
+    subprocess.run([sys.executable, str(root / launcher), "restart"], check=True)
     print("更新完成；如页面已打开，请刷新页面。", flush=True)
 
 

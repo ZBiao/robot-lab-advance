@@ -137,6 +137,36 @@ class ServerTests(unittest.TestCase):
         headers = {"Content-Type": "application/json", **(extra_headers or {})}
         return self.request("POST", "/api/events", json.dumps(value), headers)
 
+    def test_heading_reads_encoder_before_target_or_journal(self):
+        link = FakeLink(done(b'{"base":{"loc_pos":20,"age_ms":56,"error_flag":0,"state":1},'
+                             b'"last_base_target":{"angle_deg":12}}'))
+        with mock.patch.object(self.server, "link", link):
+            status, _, body = self.request("GET", "/api/board/heading")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"board_ip": link.current, "angle_deg": 20,
+                                           "source": "base", "moving": True})
+        self.assertEqual(link.calls, ["robotctl robot action-status --json"])
+
+    def test_heading_fallback_only_uses_global_doa_from_current_boot(self):
+        for change in (dict(age_ms=1001), dict(error_flag=1), dict(loc_pos=0), dict(state=6)):
+            base = dict(loc_pos=20, age_ms=1, error_flag=0, state=0)
+            base.update(change)
+            results = iter([done(json.dumps({"base": base}).encode()),
+                            done(b"2026-11-27T11:59:11Z INFO voiced::robot: DOA base turn submitted "
+                                 b"\x1b[3msrc_global_deg\x1b[0m=74.58 angle=78.0\n")])
+            link = FakeLink(lambda _: next(results))
+            self.assertEqual(server.query_board_heading(link),
+                             {"board_ip": link.current, "angle_deg": 74.58, "source": "doa"})
+            self.assertIn("journalctl -b -u voiced", link.calls[1])
+
+    def test_heading_unavailable(self):
+        link = FakeLink(done(b"", 1))
+        self.assertIsNone(server.query_board_heading(link)["angle_deg"])
+        link.current = None
+        link.calls.clear()
+        self.assertIsNone(server.query_board_heading(link)["angle_deg"])
+        self.assertFalse(link.calls)
+
     def test_scan_failure_returns_an_actionable_json_error(self):
         with mock.patch.object(self.server.link, "scan", create=True,
                                side_effect=server.board_link.BoardError("请安装 iproute2")):

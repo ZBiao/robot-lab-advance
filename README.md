@@ -1,6 +1,22 @@
 # Robot Lab — 本地虚拟机器人
 
-用项目中的真实 STP 外形展示七轴动作、新版屏幕表情和独立 DOA 底座朝向。接收本地 HTTP 事件；不向实际舵机写指令。
+用项目中的真实 STP 外形展示七轴动作、新版屏幕表情和独立 DOA 底座朝向。支持离线仿真和实板联调。离线预览只在网页执行，舵机测试和服务控制会向已选主板发送指令。
+
+## 自动识别运行系统
+
+在项目根目录用 Python 3.10+ 运行同一个 `launch.py`。程序按本机系统选择启动方式。无论通过该入口还是直接运行 `server.py`，网卡扫描和 SSH 都自动选择本机实现，无需修改配置。浏览器访问 http://127.0.0.1:8769/ 。加上 `--no-board` 可跳过上次的主板连接。
+
+| 运行系统 | 启动命令 | 操作方式 |
+|---|---|---|
+| Windows 10 / 11 | `py -3 launch.py` 或 `python launch.py` | 后台启动并打开浏览器，也可双击「启动模拟器.bat」「停止模拟器.bat」「更新模拟器.bat」 |
+| macOS | `python3 launch.py` | 复用 launchd，保留原 .command 双击入口 |
+| Ubuntu | `python3 launch.py` | 前台执行，Ctrl+C 停止，保留原 server.py 命令 |
+
+Windows 和 macOS 的统一入口支持 `start`、`stop`、`restart`、`status`、`update` 子命令。更新要求通过 Git 克隆、有上游分支且工作区干净。Windows 日志写入 `%LOCALAPPDATA%\RobotLab\server.log`，后台服务不设置登录自启。默认端口被占用时，可以直接使用 `python server.py --port 8770 --no-board` 前台运行，按 Ctrl+C 停止。
+
+### Windows 实板联调
+
+扫描使用 Windows PowerShell 和 .NET 获取活动 IPv4 网卡。SSH 密钥连接支持 Windows OpenSSH 客户端。网页密码登录需要安装 Git for Windows 并包含其内置 OpenSSH，安装后重新启动模拟器。若两者都有，优先使用 Git 自带的 SSH。Windows 各路连接独立建立，不使用 Unix 的 ControlMaster。首次连接自动记录主机密钥，若密钥变化请先核实主板身份。离线启动不依赖 SSH。Windows 原生启动、SSH 密码、摄像头及实板联调尚待 Windows 实机验证。
 
 ## 同事首次使用（macOS）
 
@@ -8,15 +24,15 @@
 2. 仓库已公开，无需申请权限，只需克隆一次：
 
    ```sh
-   git clone https://github.com/yztao92/robot-lab.git
-   cd robot-lab
+   git clone https://github.com/ZBiao/robot-lab-advance.git
+   cd robot-lab-advance
    ```
 
-   也可使用已配置 SSH 的地址 `git@github.com:yztao92/robot-lab.git`。使用 HTTPS 克隆和拉取公开仓库无需 GitHub 登录；推送修改仍需写入权限。
+   也可使用已配置 SSH 的地址 `git@github.com:ZBiao/robot-lab-advance.git`。使用 HTTPS 克隆和拉取公开仓库无需 GitHub 登录；推送修改仍需写入权限。
 3. 在 Finder 中双击 **启动模拟器.command**，会检查 Python 和运行资源、启动后台服务，并打开浏览器。纯动作、表情预览不需要连接主板或访问互联网。
 4. 需要实板数据时，让电脑可以通过网络访问主板，在页面选择或输入 IP，并使用自己的 SSH 凭据。平台不会为新主板安装 Robot 固件，板端需已有兼容服务。
 
-双击入口目前仅支持 macOS，Windows 尚未适配。若 Finder 阻止首次打开，确认仓库来源后使用右键“打开”并按系统提示操作。通过 Git 克隆会保留启动脚本的执行权限。
+Windows 用户请使用同名的 .bat 脚本。若 Finder 阻止首次打开，确认仓库来源后使用右键“打开”并按系统提示操作。通过 Git 克隆会保留启动脚本的执行权限。
 
 ## 更新与停止
 
@@ -58,6 +74,7 @@ Ubuntu 使用前台方式启动：`python3 server.py --port 8769 --no-board`，�
 - **DOA 底座**：180° 是预览正前方，270° 是左侧，0°/360° 是后方，90° 是右侧；角度增加向左转。事件输入范围 `[0,360)`，手动滑块支持 360° 并保留该端点。方位盘和底座都限制在 0°～360°，不跨零走捷径，例如 350° → 10° 会经过 180°。
 - **信号接入**：注入 JSON，检查时间线中的输入和模拟执行回执。表单强制标记 `source=injected`。
 - **停止**：保留当前七轴、底座与屏幕画面；**七轴归中**只恢复七轴与待机表情；**恢复初始状态**同时将底座朝向归零。
+- **初始朝向** 在打开页面、切换主板或恢复连接时，优先读取主板最近 1 秒内的无故障基座位置 `base.loc_pos`。基座仍在转动时会短暂复查。没有有效反馈时，使用本次开机最近一条 `DOA base turn submitted` 的 `src_global_deg` 估算。两者都取不到时保持当前预览朝向。基座实测值只用于模型，声源方位盘仍显示 DOA。同步过程不会驱动真机。
 - **暂停**暂停七轴和屏幕；DOA 继续独立更新。预览速度同时作用于七轴、底座和视频。页面隐藏时预览时间与视频暂停。
 
 ## 原始资料与执行规则
@@ -115,7 +132,7 @@ DOA 采用**世界坐标绝对朝向**。板上若输出相对麦克风阵列的
 
 ## 连接实板
 
-macOS 和 Ubuntu 均可在页面左上角「主板」扫描局域网或手动输入 IP。扫描读取本机活动 IPv4 网卡：Ubuntu 使用 `ip -j -4 addr show`（不可用时回退 `ifconfig`），macOS 使用 `ifconfig`；跳过回环、点对点隧道和超过 1024 个地址的网段。扫描 TCP 22 端口，不要求 SSH 欢迎信息包含 Ubuntu；登录后检查 robotd，无法认证的 SSH 主机暂列为「需要密码」，尚不代表已确认是机器人。跨网段或未被扫描覆盖的主板可手动输入 IP。
+Windows、macOS 和 Ubuntu 均可在页面左上角「主板」扫描局域网或手动输入 IP。扫描读取本机活动 IPv4 网卡：Ubuntu 使用 `ip -j -4 addr show`（不可用时回退 `ifconfig`），macOS 使用 `ifconfig`；跳过回环、点对点隧道和超过 1024 个地址的网段。扫描 TCP 22 端口，不要求 SSH 欢迎信息包含 Ubuntu；登录后检查 robotd，无法认证的 SSH 主机暂列为「需要密码」，尚不代表已确认是机器人。跨网段或未被扫描覆盖的主板可手动输入 IP。
 
 服务经 ssh（root，密钥优先，必要时弹窗要密码，只存内存）连上所选板子，并在板上用系统 python3 运行 `scripts/board_agent.py`（只读，不安装、不写文件）。适配的是 `code/robot`（Hui 的仓库，eab4481）在 RK3576 上的新栈：
 

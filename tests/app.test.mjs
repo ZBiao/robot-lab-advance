@@ -107,7 +107,7 @@ function makeDOM() {
   return {document, nodes};
 }
 
-async function launch({failFetch=false,controlHandler=null,logHandler=null,storage=null}={}) {
+async function launch({headingHandler=null,failFetch=false,controlHandler=null,logHandler=null,storage=null}={}) {
   const {document, nodes} = makeDOM();
   const streams = [], posts = [], controls = [], window = new Events();
   let clock = 0, raf = null, reloadCount = 0;
@@ -132,6 +132,7 @@ async function launch({failFetch=false,controlHandler=null,logHandler=null,stora
     requestAnimationFrame: callback => { raf = callback; return 1; },
     fetch: async (url, options) => {
       if (failFetch) throw new TypeError('Failed to fetch');
+      if (url === '/api/board/heading') return {ok:true,json:async()=>headingHandler?.()??{}};
       if (url === '/data/catalog.json') return {ok: true, json: async () => JSON.parse(catalogJSON)};
       if (url === '/data/ServoActionList.json') return {ok: true, json: async () => JSON.parse(protocolJSON)};
       if (url === '/api/board/log-stream' && logHandler) return logHandler(JSON.parse(options.body),options.signal);
@@ -1131,35 +1132,51 @@ test('fixed logs stream split UTF-8 records, keep text literal, stop on board sw
 test('fixed log tags save, update, survive reload and delete without starting remote commands',async()=>{
   const entries=new Map(),storage={getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,value)};
   const app=await launch({storage});
-  const key='robot-lab.fixed-log-tags.v1';
+  const key='robot-lab.fixed-log-tags.v2';
   app.get('fixed-log-name').value='语音错误';app.get('fixed-log-command').value="journalctl -u voiced -f | grep ERROR";
   app.get('fixed-log-save').click();
-  assert.equal(app.get('fixed-log-tags').children.length,2);
-  assert.equal(JSON.parse(entries.get(key))[1].name,'语音错误');
+  assert.equal(app.get('fixed-log-tags').children.length,4);
+  assert.equal(JSON.parse(entries.get(key))[3].name,'语音错误');
   app.get('fixed-log-command').value='tail -F /tmp/voice.log';app.get('fixed-log-save').click();
-  assert.equal(JSON.parse(entries.get(key)).length,2,'same name updates rather than duplicates');
+  assert.equal(JSON.parse(entries.get(key)).length,4,'same name updates rather than duplicates');
   const reloaded=await launch({storage});
   const tag=reloaded.get('fixed-log-tags').children.find(node=>node.textContent==='语音错误');
   tag.click();
   assert.equal(reloaded.get('fixed-log-command').value,'tail -F /tmp/voice.log');
   assert.equal(reloaded.get('fixed-log-name').value,'语音错误');
-  assert.equal(reloaded.get('fixed-log-tags').children[1].attributes['aria-pressed'],'true');
+  assert.equal(reloaded.get('fixed-log-tags').children[3].attributes['aria-pressed'],'true');
   assert.equal(reloaded.controls.length,0);assert.equal(reloaded.posts.length,0);
   reloaded.get('fixed-log-delete').click();
-  assert.equal(reloaded.get('fixed-log-tags').children.length,1);
+  assert.equal(reloaded.get('fixed-log-tags').children.length,3);
   assert.equal(reloaded.get('fixed-log-command').value,'tail -F /tmp/voice.log','deleting a tag preserves editable command text');
-  reloaded.get('fixed-log-tags').children[0].click();reloaded.get('fixed-log-delete').click();
+  for(let i=0;i<3;i++){reloaded.get('fixed-log-tags').children[0].click();reloaded.get('fixed-log-delete').click();}
   const empty=await launch({storage});assert.equal(empty.get('fixed-log-tags').children.length,0,'deleted tags do not reappear on reload');
 });
 
 test('fixed log tags reject empty inputs and report unavailable storage without claiming a save',async()=>{
   const app=await launch({storage:{getItem:()=>'{invalid json',setItem:()=>{throw new Error('quota');}}});
-  assert.equal(app.get('fixed-log-tags').children.length,1,'corrupt storage falls back to the default');
+  assert.equal(app.get('fixed-log-tags').children.length,3,'corrupt storage falls back to the default');
   app.get('fixed-log-name').value='';app.get('fixed-log-save').click();
   assert.match(app.get('fixed-log-status').textContent,/请输入标签/);
   app.get('fixed-log-name').value='<img src=x>';app.get('fixed-log-command').value='journalctl -f';app.get('fixed-log-save').click();
   assert.match(app.get('fixed-log-status').textContent,/无法保存/);
-  assert.equal(app.get('fixed-log-tags').children.length,1);
+  assert.equal(app.get('fixed-log-tags').children.length,3);
+});
+
+test('route presets migrate existing tags and preserve edits and deletions',async()=>{
+  const entries=new Map([['robot-lab.fixed-log-tags.v1',JSON.stringify([
+    {name:'自定义',command:'journalctl -f'},{name:'L1 路由',command:'journalctl -u voiced -f'}
+  ])]]);
+  const storage={getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,value)};
+  const app=await launch({storage});
+  const tags=app.get('fixed-log-tags').children;
+  assert.deepEqual(tags.map(t=>t.textContent),['自定义','L1 路由','L2 路由']);
+  assert.equal(tags[1].title,'journalctl -u voiced -f');
+  assert.match(tags[2].title,/intent L2 .*calls/);
+  assert.equal(app.get('fixed-log-command').value,'');
+  tags[2].click();app.get('fixed-log-delete').click();
+  const next=await launch({storage});
+  assert.deepEqual(next.get('fixed-log-tags').children.map(t=>t.textContent),['自定义','L1 路由']);
 });
 
 test('fixed log tags toggle multiple selections and stream all selected commands with labels',async()=>{
@@ -1203,4 +1220,44 @@ test('fixed log editor stays hidden until Add is clicked and saved tags work wit
   assert.equal(app.get('fixed-log-editor').hidden,true);
   assert.equal(app.get('fixed-log-add').textContent,'添加');
   assert.equal(app.get('fixed-log-command').required,false);
+});
+
+test('sync actual heading once per connection without inventing a DOA',async()=>{
+  let calls=0;
+  const board={type:'board_status',source:'board',board_ip:'192.0.2.8',board_online:true};
+  const app=await launch({headingHandler:()=>({board_ip:board.board_ip,source:'base',angle_deg:20*++calls})});
+  app.signal(board);
+  await new Promise(resolve=>setImmediate(resolve));
+  app.frame(0.1);
+  assert.equal(app.controller.view.heading,20);
+  assert.equal(app.get('base-angle').textContent,'—');
+  app.signal(board);
+  assert.equal(calls,1);
+  app.signal({...board,board_online:false});
+  app.signal(board);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(app.heading.current,40);
+});
+
+test('ignore an older snapshot after live DOA or board switch',async()=>{
+  const pending=[];
+  const app=await launch({headingHandler:()=>new Promise(resolve=>pending.push(resolve))});
+  const online=board_ip=>app.signal({type:'board_status',source:'board',board_ip,board_online:true});
+  online('192.0.2.8');
+  await new Promise(resolve=>setImmediate(resolve));
+  app.signal({type:'doa_observed',source:'board',src_global_deg:89});
+  pending.shift()({board_ip:'192.0.2.8',source:'base',angle_deg:25});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(app.heading.target,89);
+  online('192.0.2.9');
+  await new Promise(resolve=>setImmediate(resolve));
+  online('192.0.2.10');
+  await new Promise(resolve=>setImmediate(resolve));
+  pending.pop()({board_ip:'192.0.2.10',source:'doa',angle_deg:74.6});
+  pending.pop()({board_ip:'192.0.2.9',source:'base',angle_deg:300});
+  await new Promise(resolve=>setImmediate(resolve));
+  app.frame(0.1);
+  assert.equal(app.heading.current,74.6);
+  assert.equal(app.get('base-angle').textContent,'75°');
+  assert.match(app.get('doa-direction').textContent,/75°/);
 });

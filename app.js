@@ -31,13 +31,20 @@ function stopFixedLog(message='已停止'){
 function buildFixedLog(){
   const input=$('fixed-log-command'),output=$('fixed-log-output');
   input.value='';
-  const storageKey='robot-lab.fixed-log-tags.v1',nameInput=$('fixed-log-name'),tags=$('fixed-log-tags');
+  const storageKey='robot-lab.fixed-log-tags.v2',nameInput=$('fixed-log-name'),tags=$('fixed-log-tags');
   const editor=$('fixed-log-editor'),addButton=$('fixed-log-add');
   editor.hidden=true;
-  let saved=[{name:'DOA 转向',command:"journalctl -u voiced -f -n 0 -o cat | grep --line-buffered 'DOA base turn submitted'"}],selectedName='';
+  const follow="journalctl -u voiced -f -n 0 -o cat | grep --line-buffered";
+  // grep sees raw ANSI escapes. A nonempty Rust debug list of tool tuples starts with [(.
+  const routes=[
+    {name:'L1 路由',command:follow+" -E 'voiced::intent.*intent L1([:[:space:]]|$)'"},
+    {name:'L2 路由',command:follow+" -E 'voiced::intent.*intent L2 .*calls.*[[][(]'"},
+  ];
+  let saved=[{name:'DOA 转向',command:follow+" 'DOA base turn submitted'"},...routes],selectedName='';
   const selectedTags=new Set();
   try{
-    const raw=window.localStorage.getItem(storageKey);
+    const current=window.localStorage.getItem(storageKey);
+    const raw=current??window.localStorage.getItem('robot-lab.fixed-log-tags.v1');
     if(raw!==null){
       const value=JSON.parse(raw);
       if(Array.isArray(value)){
@@ -47,6 +54,10 @@ function buildFixedLog(){
             ||typeof item.command!=='string'||!item.command.trim()||item.command.length>2048||names.has(item.name))return false;
           names.add(item.name);return true;
         }).slice(0,50);
+        // Merge only into older lists so deleted presets stay deleted after reload.
+        if(current===null)for(const route of routes){
+          if(saved.length<50&&!names.has(route.name))saved.push(route);
+        }
       }
     }
   }catch{}
@@ -366,6 +377,7 @@ function openAuth(host, message='') {
   $('board-auth-password').focus();
 }
 function resetBoardView() {
+  headingSyncHost=null;
   stopFixedLog('主板已切换，请重新开始');
   resetDoaDirection();
   for(const key of Object.keys(systemStatus)) delete systemStatus[key];
@@ -630,6 +642,35 @@ async function controlService(service,cmd){
     else showError(service+' · '+cmd+' 失败：'+(data.error||'板端操作失败'));
   }finally{serviceBusy.delete(key);renderBoardServices();}
 }
+let headingSyncHost=null,headingSyncId=0;
+async function syncBoardHeading(host) {
+  const id=++headingSyncId, revision=heading.revision;
+  const valid=()=>id===headingSyncId&&headingSyncHost===host&&boardListing.current===host
+    &&serviceStatus.board_online&&heading.revision===revision;
+  try {
+    for(let attempt=0;attempt<8&&valid();attempt++){
+      const response=await fetch('/api/board/heading');
+      if(!response.ok)return;
+      const data=await response.json(),angle=data.angle_deg;
+      if(!valid()||data.board_ip!==host||!Number.isFinite(angle)||angle<0||angle>360)return;
+      if(data.source!=='base'&&data.source!=='doa')return;
+      // Set the initial pose directly. A real encoder position is not a sound observation.
+      heading.current=heading.target=angle;
+      $('doa').value=angle;
+      const label=(data.source==='base'?'基座实测 ':'最近 DOA 估算 ')+Math.round(angle)+'°';
+      $('base-target').textContent=label;
+      if(data.source==='doa'){
+        latestDoaSource=angle;
+        observeDoa(angle,'board',angle);
+      }
+      if(!data.moving||attempt===7){
+        log({type:'heading_sync',source:'board'},'已同步模拟朝向 · '+label);
+        return;
+      }
+      await new Promise(resolve=>setTimeout(resolve,500));
+    }
+  }catch{ /* Live events remain available when the snapshot cannot be read. */ }
+}
 function updateBoardStatusUI(st) {
   if(fixedLogAbort&&((st.board_ip&&st.board_ip!==boardListing.current)||st.board_online===false||st.auth_required))stopFixedLog('主板连接已变化，请重新开始');
   if(st.board_ip&&boardListing.current&&st.board_ip!==boardListing.current){latestDoaSource=null;$('base-angle').textContent='—';}
@@ -638,6 +679,11 @@ function updateBoardStatusUI(st) {
   if(st.board_online===true&&!st.auth_required)serviceStatus.auth_required=false;
   if(st.service_cpu)serviceCpu=st.service_cpu;
   if(st.board_ip)boardListing.current=st.board_ip;
+  const host=serviceStatus.board_online&&!serviceStatus.auth_required?boardListing.current:null;
+  if(host!==headingSyncHost){
+    headingSyncHost=host;
+    if(host)void syncBoardHeading(host);
+  }
   renderBoardServices();
   if (st.auth_required && st.board_ip) { $('board-host').textContent = st.board_ip + ' · 需要密码'; openAuth(st.board_ip); return; }
   if ('board_online' in st && $('board-host')) {
@@ -1082,7 +1128,7 @@ function connectBridge() {
   stream.onerror=()=>{
     disconnectDoa();
     $('connection').classList.remove('online');$('connection').lastChild.textContent='重连中';
-    serviceStatus.board_online=false;renderBoardServices();
+    headingSyncHost=null;serviceStatus.board_online=false;renderBoardServices();
     if(connected){connected=false;stopAll('桥接断开，预览已停止');showError('本地桥接已断开。恢复后请重发当前状态，旧命令不会自动补播。');}
   };
   window.addEventListener('pagehide',()=>stream.close(),{once:true});

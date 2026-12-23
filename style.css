@@ -50,16 +50,16 @@ h2{margin:0}
 select{background:var(--panel-2);border:1px solid var(--border-strong);border-radius:7px;padding:6px 9px;font-size:12.5px}
 
 /* Top bar: brand · board status · controls */
-.masthead{flex-shrink:0;display:flex;align-items:center;gap:20px;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--panel)}
+.masthead{flex-shrink:0;display:flex;align-items:center;gap:clamp(8px,1vw,18px);padding:10px 14px;white-space:nowrap;overflow-x:auto;scrollbar-width:thin;border-bottom:1px solid var(--border);background:var(--panel)}
 .brand{display:flex;align-items:center;gap:9px;color:var(--text);white-space:nowrap;font-size:17px;font-weight:700;letter-spacing:.02em}
 .brand b{color:var(--brand-bright)}
 .brand-icon{display:flex;gap:5px;justify-content:center;align-items:center;background:var(--brand);width:26px;height:26px;border-radius:6px}
 .brand-icon i{width:3px;height:10px;background:#fff;border-radius:1px}
 
-.board-bar{flex:1;min-width:0;display:flex;align-items:stretch}
-.status-chip{display:flex;flex-direction:column;justify-content:center;gap:3px;padding:2px 16px;border-left:1px solid var(--border);min-width:0}
-.status-chip .chip-label{font-size:10.5px;color:var(--muted)}
-.status-chip strong{font:600 12px/1.2 var(--font-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.board-bar{flex:none;display:flex;align-items:stretch}
+.status-chip{display:flex;flex-direction:column;justify-content:center;gap:3px;padding:2px clamp(7px,calc(3vw - 36px),16px);border-left:1px solid var(--border);min-width:0}
+.status-chip .chip-label{font-size:10.5px;color:var(--muted);white-space:nowrap}
+.status-chip strong{font:600 12px/1.35 var(--font-mono);white-space:nowrap;}
 .board-chip strong::before,.connection i{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;vertical-align:1px;background:var(--danger)}
 .board-chip.online strong::before{background:var(--ok);box-shadow:0 0 6px var(--ok)}
 .connection{color:var(--muted)}
@@ -71,20 +71,27 @@ select{background:var(--panel-2);border:1px solid var(--border-strong);border-ra
 .connection i{background:var(--faint);margin-right:7px}
 .connection.online{color:var(--text)}
 .connection.online i{background:var(--ok);box-shadow:0 0 6px var(--ok)}
-.board-actions{flex-shrink:0;display:flex;align-items:center;gap:8px}
+.board-actions{flex:1 0 auto;display:flex;align-items:center;justify-content:flex-end;gap:clamp(8px, .8vw, 16px)}
+.fallback-control{display:flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px}
+.fallback-control input{appearance:none;width:32px;height:18px;border-radius:12px;padding:3px;margin:0;background:var(--muted);cursor:pointer}
+.fallback-control input::before{content:"";display:block;width:12px;height:12px;background:white;border-radius:50%}
+.fallback-control input:checked{background:var(--brand)}
+.fallback-control input:checked::before{transform:translateX(14px)}
+.fallback-control input:disabled{opacity:.5;cursor:default}
+#fallback-status{font-size:11px;color:var(--muted);min-width:3em}
 
-/* Volume and brightness sliders beside the voice toggle */
-.level-control{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);padding:0 4px}
-.level-control input{width:88px;accent-color:var(--brand-bright)}
+/* Share the available width between all three sliders. */
+.level-control{display:flex;align-items:center;gap:4px;font-size:11.5px;color:var(--muted);flex:1 1 0;max-width:151px;min-width:104px}
+.level-control input{flex:1;width:0;min-width:44px;margin:0;accent-color:var(--brand-bright)}
 .level-control input:disabled{opacity:.4}
-.level-control output{font:600 11px/1 var(--font-mono);color:var(--text);min-width:32px;text-align:right}
+.level-control output{font:600 11px/1 var(--font-mono);color:var(--text);width:4ch;text-align:left}
 
 /* Board switcher: the 主板 chip opens a menu of scanned boards plus a manual IP */
 .board-switch{position:relative;display:flex}
 button.status-chip{text-align:left;color:inherit;border-radius:6px;border-left:0}
 button.status-chip:hover,button.status-chip[aria-expanded="true"]{background:var(--panel-2)}
 .caret{font-size:9px;margin-left:2px}
-.board-menu{position:absolute;top:calc(100% + 8px);left:0;z-index:20;width:340px;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--border-strong);border-radius:var(--radius);box-shadow:0 12px 32px rgba(0,0,0,.45);padding:8px}
+.board-menu{position:fixed;top:58px;left:14px;z-index:20;width:340px;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--border-strong);border-radius:var(--radius);box-shadow:0 12px 32px rgba(0,0,0,.45);padding:8px}
 .board-menu-head{display:flex;justify-content:space-between;align-items:center;padding:4px 6px 8px;font-size:11.5px;color:var(--muted)}
 .board-list{display:flex;flex-direction:column;gap:4px;max-height:280px;overflow-y:auto}
 .board-list .empty{padding:14px}
@@ -318,10 +325,19 @@ textarea{width:100%;font:11px var(--font-mono);padding:8px;border:1px solid var(
   .perf-summary{padding:8px 8px 6px}
   .perf-table-wrap{padding:0 8px 6px}
   .perf-table{font-size:10.5px}
-  .masthead{flex-wrap:wrap;row-gap:8px}
-  .board-bar{order:3;flex-basis:100%;border-top:1px solid var(--border);padding-top:8px}
-  .status-chip:first-child{border-left:0;padding-left:0}
-  .board-actions{margin-left:auto}
+}
+@media(max-width:1499px){
+  .masthead{gap:8px;padding-inline:10px}
+  .status-chip{padding-inline:7px}
+  .status-chip strong{font-size:11.5px}
+  .board-actions{gap:8px}
+  #board-toggle-btn{padding-inline:8px}
+  #fallback-status{min-width:2em}
+}
+@media(max-width:1350px){
+  .brand span:last-child{display:none}
+  .status-chip{padding-inline:6px}
+  .status-chip strong{font-size:11px}
 }
 /* Narrow: single column, page scrolls */
 @media(max-width:1000px){
@@ -335,13 +351,6 @@ textarea{width:100%;font:11px var(--font-mono);padding:8px;border:1px solid var(
   .live-joints-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(max-width:640px){
-  .masthead{padding:10px 16px}
-  .board-bar{display:grid;grid-template-columns:1fr 1fr;row-gap:8px}
-  .status-chip{border-left:0;padding:0}
-  .board-actions{order:2;margin-left:0;flex-basis:100%;flex-wrap:wrap}
-  .board-actions select{flex:1 1 100%}
-  .level-control{flex:1 1 140px}
-  .level-control input{flex:1;width:auto}
   .workspace{padding:12px 16px 16px}
   #viewport{height:380px}
   .state-mapping-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}

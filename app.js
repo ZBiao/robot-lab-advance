@@ -367,7 +367,15 @@ async function loadBoards(rescan=false) {
 function menuError(text){$('board-menu-error').hidden=!text;$('board-menu-error').textContent=text||'';}
 function toggleBoardMenu(open=$('board-menu').hidden){
   $('board-menu').hidden=!open;$('board-host-chip').setAttribute('aria-expanded',String(open));
-  if(open){menuError('');loadBoards();}
+  if(open){
+    const anchor=$('board-host-chip').getBoundingClientRect?.();
+    if(anchor){
+      const menu=$('board-menu');
+      menu.style.left=Math.max(16,Math.min(anchor.left,window.innerWidth-menu.offsetWidth-16))+'px';
+      menu.style.top=(anchor.bottom+8)+'px';
+    }
+    menuError('');loadBoards();
+  }
 }
 function openAuth(host, message='') {
   authHost=host;$('board-auth-target').textContent='root@'+host;
@@ -377,7 +385,7 @@ function openAuth(host, message='') {
   $('board-auth-password').focus();
 }
 function resetBoardView() {
-  headingSyncHost=null;
+  onlineHost=null;void syncFallback(null);
   stopFixedLog('主板已切换，请重新开始');
   resetDoaDirection();
   for(const key of Object.keys(systemStatus)) delete systemStatus[key];
@@ -642,10 +650,44 @@ async function controlService(service,cmd){
     else showError(service+' · '+cmd+' 失败：'+(data.error||'板端操作失败'));
   }finally{serviceBusy.delete(key);renderBoardServices();}
 }
-let headingSyncHost=null,headingSyncId=0;
+let onlineHost=null,headingSyncId=0,fallbackRevision=0;
+function displayFallback(enabled,status,busy=true){
+  const toggle=$('board-fallback');
+  toggle.checked=enabled===true;
+  toggle.disabled=busy;
+  $('fallback-status').textContent=status;
+}
+async function syncFallback(host){
+  const revision=++fallbackRevision;
+  displayFallback(null,host?'读取中':'离线');
+  if(!host)return;
+  try{
+    const response=await fetch('/api/board/fallback');
+    const data=await response.json();
+    if(revision!==fallbackRevision)return;
+    if(response.ok&&data.board_ip===host&&typeof data.enabled==='boolean'){
+      displayFallback(data.enabled,data.enabled?'已开':'已关',false);
+      return;
+    }
+  }catch{ /* Never assume that an unreadable board is in normal mode. */ }
+  if(revision===fallbackRevision)displayFallback(null,'未知');
+}
+async function changeFallback(){
+  const toggle=$('board-fallback'),host=onlineHost,enabled=toggle.checked;
+  if(toggle.disabled||!host||host!==boardListing.current)return;
+  const revision=++fallbackRevision;
+  displayFallback(enabled,'设置中');
+  const result=await callBoardControl({cmd:'fallback',enabled,board_ip:host});
+  if(revision!==fallbackRevision||host!==boardListing.current)return;
+  if(!result.ok)showError(result.error||'展会模式设置失败');
+  await syncFallback(host);
+  if(host===onlineHost&&!toggle.disabled&&result.ok&&toggle.checked!==enabled)
+    showError('展会模式未生效，已显示主板实际状态');
+}
+
 async function syncBoardHeading(host) {
   const id=++headingSyncId, revision=heading.revision;
-  const valid=()=>id===headingSyncId&&headingSyncHost===host&&boardListing.current===host
+  const valid=()=>id===headingSyncId&&onlineHost===host&&boardListing.current===host
     &&serviceStatus.board_online&&heading.revision===revision;
   try {
     for(let attempt=0;attempt<8&&valid();attempt++){
@@ -680,8 +722,9 @@ function updateBoardStatusUI(st) {
   if(st.service_cpu)serviceCpu=st.service_cpu;
   if(st.board_ip)boardListing.current=st.board_ip;
   const host=serviceStatus.board_online&&!serviceStatus.auth_required?boardListing.current:null;
-  if(host!==headingSyncHost){
-    headingSyncHost=host;
+  if(host!==onlineHost){
+    onlineHost=host;
+    void syncFallback(host);
     if(host)void syncBoardHeading(host);
   }
   renderBoardServices();
@@ -1128,7 +1171,7 @@ function connectBridge() {
   stream.onerror=()=>{
     disconnectDoa();
     $('connection').classList.remove('online');$('connection').lastChild.textContent='重连中';
-    headingSyncHost=null;serviceStatus.board_online=false;renderBoardServices();
+    onlineHost=null;void syncFallback(null);serviceStatus.board_online=false;renderBoardServices();
     if(connected){connected=false;stopAll('桥接断开，预览已停止');showError('本地桥接已断开。恢复后请重发当前状态，旧命令不会自动补播。');}
   };
   window.addEventListener('pagehide',()=>stream.close(),{once:true});
@@ -1242,6 +1285,7 @@ function wireControls() {
   };
   $('clear-events').onclick=()=>{eventLog.length=0;$('event-list').replaceChildren();};
   if ($('clear-captions')) $('clear-captions').onclick=()=>{activeInterimRow=null;activeAssistantRow=null;$('caption-list').replaceChildren();};
+  $('board-fallback').onchange=changeFallback;
   if ($('board-toggle-btn')) {
     $('board-toggle-btn').onclick = async () => {
       $('board-toggle-btn').disabled = true;

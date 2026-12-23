@@ -107,7 +107,7 @@ function makeDOM() {
   return {document, nodes};
 }
 
-async function launch({headingHandler=null,failFetch=false,controlHandler=null,logHandler=null,storage=null}={}) {
+async function launch({fallbackHandler=null,headingHandler=null,failFetch=false,controlHandler=null,logHandler=null,storage=null}={}) {
   const {document, nodes} = makeDOM();
   const streams = [], posts = [], controls = [], window = new Events();
   let clock = 0, raf = null, reloadCount = 0;
@@ -132,6 +132,7 @@ async function launch({headingHandler=null,failFetch=false,controlHandler=null,l
     requestAnimationFrame: callback => { raf = callback; return 1; },
     fetch: async (url, options) => {
       if (failFetch) throw new TypeError('Failed to fetch');
+      if (url === '/api/board/fallback') return {ok:true,json:async()=>fallbackHandler?.()??{}};
       if (url === '/api/board/heading') return {ok:true,json:async()=>headingHandler?.()??{}};
       if (url === '/data/catalog.json') return {ok: true, json: async () => JSON.parse(catalogJSON)};
       if (url === '/data/ServoActionList.json') return {ok: true, json: async () => JSON.parse(protocolJSON)};
@@ -1260,4 +1261,45 @@ test('ignore an older snapshot after live DOA or board switch',async()=>{
   assert.equal(app.heading.current,74.6);
   assert.equal(app.get('base-angle').textContent,'75°');
   assert.match(app.get('doa-direction').textContent,/75°/);
+});
+
+test('exhibition switch reads on connect, writes only on user change and verifies the board',async()=>{
+  const board_ip='192.0.2.8';
+  let enabled=true;
+  const app=await launch({fallbackHandler:()=>({board_ip,enabled}),controlHandler:async request=>{
+    if(request.enabled)return {ok:false,error:'设置失败'};
+    enabled=request.enabled;
+    return {ok:true};
+  }});
+  const toggle=app.get('board-fallback');
+  app.signal({type:'board_status',board_ip,board_online:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(toggle.checked,true);
+  assert.equal(app.controls.length,0);
+  toggle.checked=false;
+  const writing=toggle.onchange();
+  assert.equal(toggle.disabled,true);
+  await writing;
+  assert.deepEqual(app.controls[0],{cmd:'fallback',enabled:false,board_ip});
+  assert.equal(toggle.checked,false);
+  assert.equal(toggle.disabled,false);
+  toggle.checked=true;
+  await toggle.onchange();
+  assert.equal(toggle.checked,false);
+  assert.equal(app.get('error').textContent,'设置失败');
+  app.signal({type:'board_status',board_ip,board_online:false});
+  assert.equal(toggle.disabled,true);
+});
+
+test('late exhibition status cannot overwrite an unknown state on another board',async()=>{
+  let finish;
+  const app=await launch({fallbackHandler:()=>finish?{}:new Promise(resolve=>{finish=resolve;})});
+  const online=board_ip=>app.signal({type:'board_status',board_ip,board_online:true});
+  online('192.0.2.8');
+  await new Promise(resolve=>setImmediate(resolve));
+  online('192.0.2.9');
+  finish({board_ip:'192.0.2.8',enabled:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(app.get('board-fallback').disabled,true);
+  assert.equal(app.get('fallback-status').textContent,'未知');
 });

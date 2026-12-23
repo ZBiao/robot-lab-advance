@@ -77,6 +77,21 @@ def done(stdout, rc=0):
 
 
 class BoardLinkTests(unittest.TestCase):
+    def test_fallback_on_off_and_status(self):
+        link = FakeLink(done(b'{"enabled":true}'))
+        self.assertTrue(server.query_fallback(link)["enabled"])
+        for enabled in (True, False):
+            result = server.run_board_control(link, {"cmd": "fallback", "board_ip": link.current, "enabled": enabled})
+            self.assertTrue(result["ok"])
+        self.assertEqual(link.calls, ["robotctl fallback status --json", "robotctl fallback on", "robotctl fallback off"])
+        link.result = done(b'{"enabled":"false"}')
+        self.assertIsNone(server.query_fallback(link)["enabled"])
+        link.calls.clear()
+        for host, value in [(None, True), ("192.0.2.99", False), (link.current, 1), (link.current, "off")]:
+            with self.assertRaises(ValueError):
+                server.run_board_control(link, {"cmd": "fallback", "board_ip": host, "enabled": value})
+        self.assertFalse(link.calls)
+
     def test_log_stream_recovers_when_shared_ssh_master_returns(self):
         host = "192.0.2.7"
         events = []

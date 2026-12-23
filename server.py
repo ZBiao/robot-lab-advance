@@ -325,6 +325,21 @@ def query_board_status(link):
                 "board_error": str(exc)[:200]}
 
 
+def query_fallback(link):
+    host = link.current
+    if not host:
+        return {"board_ip": host, "enabled": None}
+    result = run_board_command(link, host, "robotctl fallback status --json", "展会模式")
+    if result["ok"]:
+        try:
+            state = json.loads(result["stdout"])
+            if isinstance(state, dict) and type(state.get("enabled")) is bool:
+                return {"board_ip": host, "enabled": state["enabled"]}
+        except ValueError:
+            pass
+    return {"board_ip": host, "enabled": None, "error": result.get("error", "无法识别展会模式状态")}
+
+
 def run_board_control(link, payload):
     action = payload.get("cmd")
     host = link.current
@@ -332,6 +347,11 @@ def run_board_control(link, payload):
         raise ValueError("请先选择主板")
     if "board_ip" in payload and payload["board_ip"] != host:
         raise ValueError("主板已切换，请刷新服务状态后重试")
+    if action == "fallback":
+        if payload.get("board_ip") != host or type(payload.get("enabled")) is not bool:
+            raise ValueError("展会模式必须指定当前主板和布尔值 enabled")
+        remote = "robotctl fallback on" if payload["enabled"] else "robotctl fallback off"
+        return run_board_command(link, host, remote, "展会模式")
     if action == "action":
         if payload.get("board_ip") != host:
             raise ValueError("动作测试必须指定当前主板")
@@ -526,6 +546,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, query_board_status(self.server.link), head)
         if path == "/api/board/heading":
             return self.reply(200, query_board_heading(self.server.link), head)
+        if path == "/api/board/fallback":
+            return self.reply(200, query_fallback(self.server.link), head)
         if path == "/api/boards":
             return self.reply(200, self.server.link.listing(), head)
         if path == "/api/boards/scan":

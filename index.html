@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Robot Lab · 实板联调监控台</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%234a6fa5'/%3E%3Cpath d='M12 15v10m16-10v10' stroke='%23fff' stroke-width='5'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/style.css?v=39">
+  <link rel="stylesheet" href="/style.css?v=47">
   <script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -29,7 +29,7 @@
         </div>
       </div>
       <div class="status-chip"><span class="chip-label">对话</span><strong id="board-turn-phase">-</strong></div>
-      <div class="status-chip"><span class="chip-label">系统</span><strong id="board-system">-</strong></div>
+      <div class="status-chip system-chip"><span class="chip-label">系统</span><strong id="board-system">-</strong></div>
       <div class="status-chip"><span class="chip-label">视觉</span><strong id="board-people">-</strong></div>
       <div class="status-chip"><span class="chip-label">本地桥接</span><strong id="connection" class="connection"><i></i>连接中</strong></div>
     </div>
@@ -42,6 +42,10 @@
       </label>
       <label class="level-control" title="风扇转速，手动控制（写 pwm-fan 的 pwm1；此风扇低电平有效，pwm1 255 为停转、0 为全速，滑块已换算）。风扇不受内核温控管理，设置会一直保持到板子重启；CPU 过热降频不受影响">
         <span>风扇</span><input id="board-fan" type="range" min="0" max="100" step="1" value="50" aria-label="风扇转速" disabled><output id="board-fan-value" for="board-fan">-</output>
+      </label>
+      <label class="fallback-control" title="控制当前主板的展会模式，重启后仍保留设置">
+        展会模式<input type="checkbox" role="switch" id="board-fallback" disabled aria-describedby="fallback-status">
+        <span id="fallback-status" role="status">离线</span>
       </label>
       <button id="board-toggle-btn" class="primary sm" title="启停板端 voiced 服务">启动语音</button>
     </div>
@@ -323,7 +327,7 @@
       </div>
     </details>
   </main>
-  <script type="module" src="/app.js?v=61"></script>
+  <script type="module" src="/app.js?v=63"></script>
   <script type="module" src="/lib/camera-window.js?v=9"></script>
 </body>
 </html>

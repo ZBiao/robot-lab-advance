@@ -107,7 +107,7 @@ function makeDOM() {
   return {document, nodes};
 }
 
-async function launch({fallbackHandler=null,headingHandler=null,failFetch=false,controlHandler=null,logHandler=null,storage=null}={}) {
+async function launch({slotHandler=null,fallbackHandler=null,headingHandler=null,failFetch=false,controlHandler=null,logHandler=null,storage=null}={}) {
   const {document, nodes} = makeDOM();
   const streams = [], posts = [], controls = [], window = new Events();
   let clock = 0, raf = null, reloadCount = 0;
@@ -132,6 +132,7 @@ async function launch({fallbackHandler=null,headingHandler=null,failFetch=false,
     requestAnimationFrame: callback => { raf = callback; return 1; },
     fetch: async (url, options) => {
       if (failFetch) throw new TypeError('Failed to fetch');
+      if (url === '/api/board/slot') return {ok:true,json:async()=>slotHandler?.()??{}};
       if (url === '/api/board/fallback') return {ok:true,json:async()=>fallbackHandler?.()??{}};
       if (url === '/api/board/heading') return {ok:true,json:async()=>headingHandler?.()??{}};
       if (url === '/data/catalog.json') return {ok: true, json: async () => JSON.parse(catalogJSON)};
@@ -1349,4 +1350,68 @@ test('a mismatched mode or newer live DOA prevents a stale recenter',async()=>{
   await pending;
   assert.equal(app.heading.target,240);
   assert.equal(app.get('doa-pointer').style.transform,'rotate(240deg)');
+});
+
+test('slot button requires an online SSH board, confirmation and a single submission',async()=>{
+  const board_ip='192.0.2.8';
+  const app=await launch({controlHandler:async()=>({ok:false,error:'主板已变化'})});
+  const button=app.get('slot-switch');
+  await button.click();
+  assert.equal(app.controls.length,0);
+  app.signal({type:'board_status',board_ip,board_online:true});
+  app.window.confirm=message=>{assert.ok(message.includes(board_ip));return false;};
+  await button.click();
+  assert.equal(app.controls.length,0);
+  app.window.confirm=()=>true;
+  const pending=button.click();
+  assert.equal(button.disabled,true);
+  button.click();
+  await pending;
+  assert.deepEqual(app.controls,[{cmd:'switch_slot',board_ip,confirmed:true}]);
+  assert.match(app.get('error').textContent,/主板已变化/);
+  assert.equal(button.disabled,false);
+});
+
+test('SSH console requires a selected board and prevents duplicate launches',async()=>{
+  const app=await launch({controlHandler:async()=>({ok:true})});
+  const button=app.get('ssh-terminal');
+  await button.click();
+  assert.equal(app.controls.length,0);
+  const board_ip='192.0.2.7';
+  app.signal({type:'board_status',board_ip,board_online:true});
+  const pending=button.click();
+  assert.equal(button.disabled,true);
+  button.click();
+  await pending;
+  assert.deepEqual(app.controls,[{cmd:'ssh_terminal',board_ip}]);
+  assert.equal(button.disabled,false);
+});
+
+test('slot follows actual boot, reconnect and selected host, ignoring late results',async()=>{
+  let calls=0,finish;
+  const app=await launch({slotHandler:()=>{
+    calls++;
+    if(calls===1)return new Promise(resolve=>{finish=resolve;});
+    return {board_ip:'192.0.2.9',slot:calls===2?'A':'B',partlabel:calls===2?'system_a':'system_b'};
+  }});
+  const badge=app.get('board-slot');
+  const status=async(board_ip,uptime_s,board_online=true)=>{
+    app.signal({type:'board_status',source:'board',board_ip,board_online,uptime_s});
+    await new Promise(resolve=>setImmediate(resolve));
+  };
+  await status('192.0.2.8',100);
+  await status('192.0.2.9',200);
+  finish({board_ip:'192.0.2.8',slot:'B'});
+  await status('192.0.2.9',205);
+  assert.equal(calls,2);
+  assert.equal(badge.textContent,'槽位 A');
+  assert.match(badge.title,/system_a/);
+  await status('192.0.2.9',10);
+  assert.equal(badge.textContent,'槽位 B');
+  await status('192.0.2.9',15,false);
+  assert.equal(badge.textContent,'槽位 —');
+  await status('192.0.2.9',20);
+  assert.equal(calls,4);
+  assert.equal(badge.textContent,'槽位 B');
+  assert.equal(app.controls.length,0);
 });

@@ -394,7 +394,7 @@ function openAuth(host, message='') {
   $('board-auth-password').focus();
 }
 function resetBoardView() {
-  onlineHost=null;void syncFallback(null);
+  onlineHost=null;void syncFallback(null);void syncBoardSlot(null);
   stopFixedLog('主板已切换，请重新开始');
   resetDoaDirection();
   for(const key of Object.keys(systemStatus)) delete systemStatus[key];
@@ -660,6 +660,22 @@ async function controlService(service,cmd){
   }finally{serviceBusy.delete(key);renderBoardServices();}
 }
 let onlineHost=null,headingSyncId=0,fallbackRevision=0;
+let slotRevision=0;
+async function syncBoardSlot(host){
+  const revision=++slotRevision,badge=$('board-slot');
+  badge.textContent=host?'槽位 …':'槽位 —';
+  badge.title='';
+  if(!host)return;
+  let data;
+  try{
+    const response=await fetch('/api/board/slot');
+    if(response.ok)data=await response.json();
+  }catch{ /* Slot detection must not interrupt the rest of the status bar. */ }
+  if(revision!==slotRevision||host!==onlineHost||host!==boardListing.current)return;
+  const current=data?.board_ip===host?data:null;
+  badge.textContent='槽位 '+(current?.slot||'未知');
+  badge.title=current?.partlabel?'当前根分区：'+current.partlabel:'无法读取当前根分区标签';
+}
 function displayFallback(enabled,status,busy=true){
   const toggle=$('board-fallback');
   toggle.checked=enabled===true;
@@ -735,8 +751,11 @@ function updateBoardStatusUI(st) {
   const host=serviceStatus.board_online&&!serviceStatus.auth_required?boardListing.current:null;
   if(host!==onlineHost){
     onlineHost=host;
+    void syncBoardSlot(host);
     void syncFallback(host);
     if(host)void syncBoardHeading(host);
+  }else if(host&&typeof st.uptime_s==='number'&&st.uptime_s<systemStatus.uptime_s-5){
+    void syncBoardSlot(host);
   }
   renderBoardServices();
   if (st.auth_required && st.board_ip) { $('board-host').textContent = st.board_ip + ' · 需要密码'; openAuth(st.board_ip); return; }
@@ -1177,7 +1196,7 @@ function connectBridge() {
   stream.onerror=()=>{
     disconnectDoa();
     $('connection').classList.remove('online');$('connection').lastChild.textContent='重连中';
-    onlineHost=null;void syncFallback(null);serviceStatus.board_online=false;renderBoardServices();
+    onlineHost=null;void syncFallback(null);void syncBoardSlot(null);serviceStatus.board_online=false;renderBoardServices();
     if(connected){connected=false;stopAll('桥接断开，预览已停止');showError('本地桥接已断开。恢复后请重发当前状态，旧命令不会自动补播。');}
   };
   window.addEventListener('pagehide',()=>stream.close(),{once:true});
@@ -1201,7 +1220,39 @@ async function callBoardControl(payload) {
   }
 }
 
+async function switchSlot(){
+  const button=$('slot-switch'),host=onlineHost;
+  if(button.disabled)return;
+  if(!host||host!==boardListing.current||!serviceStatus.board_online||serviceStatus.auth_required)
+    return showError('切换槽位前请先连接主板');
+  if(!window.confirm('通过 SSH 切换主板 '+host+' 的系统槽位并立即重启？\n\n请确认另一槽位可正常启动。重启期间主板将暂时离线。'))return;
+  button.disabled=true;
+  button.textContent='切换中…';
+  try{
+    const result=await callBoardControl({cmd:'switch_slot',board_ip:host,confirmed:true});
+    if(!result.ok)return showError(host+' · '+(result.error||'切换结果未知，请核对主板状态'));
+    log({type:'slot_switch',source:'local'},'已提交槽位切换和重启命令 · '+host);
+    button.textContent='已提交';
+    await new Promise(resolve=>setTimeout(resolve,2500));
+  }finally{
+    button.disabled=false;
+    button.textContent='切换槽位';
+  }
+}
+
 function wireControls() {
+  $('ssh-terminal').onclick=async()=>{
+    const button=$('ssh-terminal'),host=boardListing.current;
+    if(button.disabled)return;
+    if(!host)return showError('请先选择要登录的主板');
+    button.disabled=true;
+    try{
+      const result=await callBoardControl({cmd:'ssh_terminal',board_ip:host});
+      if(!result.ok)return showError(result.error||'无法打开 SSH 控制台');
+      log({type:'ssh_terminal',source:'local'},'已请求打开 SSH 控制台 · '+host);
+    }finally{button.disabled=false;}
+  };
+  $('slot-switch').onclick=switchSlot;
   const simulationTabs=['action','emotion'];
   const activateSimulationTab=name=>{
     for(const tab of simulationTabs){

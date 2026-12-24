@@ -41,6 +41,7 @@ h2{margin:0}
 .primary:hover:not(:disabled){background:var(--brand-hover);border-color:var(--brand-hover)}
 .primary.danger{background:transparent;color:var(--brand-bright);border-color:var(--brand)}
 .primary.danger:hover:not(:disabled){background:var(--brand-soft)}
+#slot-switch{--brand:#427e99;--brand-bright:#87c6df;--brand-soft:rgba(90,181,213,.14)}
 .outline{border:1px solid var(--border-strong);border-radius:7px;padding:7px 12px;font-weight:500;white-space:nowrap}
 .outline:hover:not(:disabled){border-color:var(--muted);background:var(--panel-2)}
 .outline span{color:var(--brand-bright)}
@@ -88,6 +89,7 @@ select{background:var(--panel-2);border:1px solid var(--border-strong);border-ra
 
 /* Board switcher: the 主板 chip opens a menu of scanned boards plus a manual IP */
 .board-switch{position:relative;display:flex}
+#board-slot{margin-left:10px;color:var(--brand-bright);font-weight:600}
 button.status-chip{text-align:left;color:inherit;border-radius:6px;border-left:0}
 button.status-chip:hover,button.status-chip[aria-expanded="true"]{background:var(--panel-2)}
 .caret{font-size:9px;margin-left:2px}
@@ -331,12 +333,14 @@ textarea{width:100%;font:11px var(--font-mono);padding:8px;border:1px solid var(
   .status-chip{padding-inline:7px}
   .status-chip strong{font-size:11.5px}
   .board-actions{gap:8px}
-  #board-toggle-btn{padding-inline:8px}
+  .board-actions button.sm{padding-inline:7px}
   #fallback-status{min-width:2em}
 }
-@media(max-width:1350px){
+@media(max-width:1439px){
   .brand span:last-child{display:none}
-  .status-chip{padding-inline:6px}
+  .status-chip{padding-inline:5px}
+  .board-actions{gap:5px}
+  .masthead{padding-inline:7px}
   .status-chip strong{font-size:11px}
 }
 /* Narrow: single column, page scrolls */

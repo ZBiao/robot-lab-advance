@@ -76,6 +76,60 @@ def done(stdout, rc=0):
     return server.subprocess.CompletedProcess([], rc, stdout=stdout)
 
 
+class TerminalTests(unittest.TestCase):
+    @mock.patch.object(server, "open_ssh_terminal")
+    def test_selected_host_only(self, launch):
+        link = FakeLink()
+        for host in (None, "192.0.2.9"):
+            with self.assertRaises(ValueError):
+                server.run_board_control(link, {"cmd": "ssh_terminal", "board_ip": host})
+        launch.assert_not_called()
+        payload = {"cmd": "ssh_terminal", "board_ip": link.current, "command": "ignored"}
+        self.assertTrue(server.run_board_control(link, payload)["ok"])
+        launch.assert_called_once_with(link.current)
+        launch.side_effect = OSError("no display")
+        self.assertIn("no display", server.run_board_control(link, payload)["error"])
+
+    @mock.patch.object(server.shutil, "which", return_value="gnome-terminal")
+    @mock.patch.object(server.subprocess, "run", return_value=done(b""))
+    def test_desktop_terminal_commands(self, run, which):
+        with self.assertRaises(ValueError):
+            server.open_ssh_terminal("host; echo bad")
+        run.assert_not_called()
+        with mock.patch.object(server.sys, "platform", "linux"):
+            server.open_ssh_terminal("192.0.2.7")
+            self.assertEqual(run.call_args.args[0], ["gnome-terminal", "--window", "--", "ssh", "-t",
+                                                      "-S", server.board_link.CONTROL_PATH, "root@192.0.2.7"])
+        with mock.patch.object(server.sys, "platform", "darwin"):
+            server.open_ssh_terminal("192.0.2.7")
+            self.assertEqual(run.call_args.args[0][0], "osascript")
+            self.assertTrue(run.call_args.args[0][-1].endswith("root@192.0.2.7"))
+        with mock.patch.object(server.sys, "platform", "win32"), mock.patch.object(
+                server.subprocess, "CREATE_NEW_CONSOLE", 16, create=True), mock.patch.object(
+                server.subprocess, "Popen") as spawn:
+            which.return_value = "ssh.exe"
+            server.open_ssh_terminal("192.0.2.7")
+            spawn.assert_called_once_with(["ssh.exe", "-t", "root@192.0.2.7"], creationflags=16)
+
+
+class SlotTests(unittest.TestCase):
+    def test_slot_switch_requires_current_host_and_explicit_confirmation(self):
+        link = FakeLink(done(b""))
+        for host, confirmed in [(None, True), ("192.0.2.9", True), (link.current, False), (link.current, 1)]:
+            with self.assertRaises(ValueError):
+                server.run_board_control(link, {"cmd": "switch_slot", "board_ip": host, "confirmed": confirmed})
+        self.assertFalse(link.calls)
+        request = {"cmd": "switch_slot", "board_ip": link.current, "confirmed": True}
+        self.assertTrue(server.run_board_control(link, request)["ok"])
+        self.assertEqual(link.calls, ["/usr/bin/updateEngine --misc=other && reboot"])
+        link.result = done(b"", 255)
+        self.assertIn("结果未知", server.run_board_control(link, request)["error"])
+        self.assertEqual(len(link.calls), 2)
+        with server.SLOT_LOCK:
+            self.assertEqual(server.run_board_control(link, request)["http_status"], 409)
+        self.assertEqual(len(link.calls), 2)
+
+
 class BoardLinkTests(unittest.TestCase):
     def test_fallback_on_off_and_status(self):
         link = FakeLink(done(b'{"enabled":true}'))
@@ -151,6 +205,21 @@ class ServerTests(unittest.TestCase):
     def post(self, value, extra_headers=None):
         headers = {"Content-Type": "application/json", **(extra_headers or {})}
         return self.request("POST", "/api/events", json.dumps(value), headers)
+
+    def test_running_slot_uses_root_partition_label_only(self):
+        for label, slot in [(b"system_a\n", "A"), (b"system_b\r\n", "B"), (b"data", None),
+                            (b"", None), (b"system_a\nsystem_b", None)]:
+            link = FakeLink(done(label))
+            with mock.patch.object(self.server, "link", link):
+                code, _, body = self.request("GET", "/api/board/slot")
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(body)["slot"], slot)
+            self.assertEqual(link.calls, ['lsblk -no PARTLABEL "$(findmnt -no SOURCE /)"'])
+        link = FakeLink(error=server.board_link.BoardError("offline"))
+        self.assertIsNone(server.query_board_slot(link)["slot"])
+        link.current = None
+        self.assertIsNone(server.query_board_slot(link)["slot"])
+        self.assertEqual(len(link.calls), 1)
 
     def test_heading_reads_encoder_before_target_or_journal(self):
         link = FakeLink(done(b'{"base":{"loc_pos":20,"age_ms":56,"error_flag":0,"state":1},'

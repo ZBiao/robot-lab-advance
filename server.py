@@ -23,6 +23,7 @@ from pathlib import Path
 import queue
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -325,6 +326,23 @@ def query_board_status(link):
                 "board_error": str(exc)[:200]}
 
 
+def query_board_slot(link):
+    host = link.current
+    result = {"board_ip": host, "slot": None, "partlabel": None}
+    if not host:
+        return result
+    try:
+        done = link.run(host, 'lsblk -no PARTLABEL "$(findmnt -no SOURCE /)"', timeout=5)
+        if done.returncode == 0:
+            label = done.stdout.decode("utf-8", errors="replace").strip()
+            if label and len(label) <= 72 and label.isprintable():
+                result["partlabel"] = label
+                result["slot"] = {"system_a": "A", "system_b": "B"}.get(label.lower())
+    except (board_link.BoardError, subprocess.TimeoutExpired, OSError):
+        pass
+    return result
+
+
 def query_fallback(link):
     host = link.current
     if not host:
@@ -340,6 +358,39 @@ def query_fallback(link):
     return {"board_ip": host, "enabled": None, "error": result.get("error", "无法识别展会模式状态")}
 
 
+SLOT_LOCK = threading.Lock()
+
+
+def open_ssh_terminal(host):
+    """Launch an interactive local SSH client, never a browser-supplied command."""
+    if not board_link.valid_host(host):
+        raise ValueError("无效的主板地址")
+    target = f"{board_link.USER}@{host}"
+    if sys.platform == "win32":
+        import windows_runtime
+        client = shutil.which("ssh.exe") or windows_runtime.ssh_client()
+        subprocess.Popen([client, "-t", target], creationflags=subprocess.CREATE_NEW_CONSOLE)
+        return
+
+    ssh = ["ssh", "-t", "-S", board_link.CONTROL_PATH, target]
+    if sys.platform == "darwin":
+        script = ('on run argv\ntell application "Terminal"\n'
+                  'activate\ndo script (item 1 of argv)\nend tell\nend run')
+        args = ["osascript", "-e", script, shlex.join(ssh)]
+    elif shutil.which("gnome-terminal"):
+        args = ["gnome-terminal", "--window", "--", *ssh]
+    elif shutil.which("x-terminal-emulator"):
+        subprocess.Popen(["x-terminal-emulator", "-e", *ssh], start_new_session=True)
+        return
+    else:
+        raise OSError("未找到桌面终端，请安装 gnome-terminal 或 x-terminal-emulator")
+    # Only wait for the desktop launcher, not the interactive SSH session.
+    result = subprocess.run(args, capture_output=True, timeout=10)
+    if result.returncode:
+        detail = result.stderr.decode(errors="replace").strip()[:200]
+        raise OSError(detail or "请检查桌面会话及终端权限")
+
+
 def run_board_control(link, payload):
     action = payload.get("cmd")
     host = link.current
@@ -347,6 +398,26 @@ def run_board_control(link, payload):
         raise ValueError("请先选择主板")
     if "board_ip" in payload and payload["board_ip"] != host:
         raise ValueError("主板已切换，请刷新服务状态后重试")
+    if action == "ssh_terminal":
+        if payload.get("board_ip") != host:
+            raise ValueError("打开控制台必须指定当前主板")
+        try:
+            open_ssh_terminal(host)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"ok": False, "http_status": 502, "error": f"无法打开 SSH 控制台：{exc}"}
+        return {"ok": True, "board_ip": host}
+    if action == "switch_slot":
+        if payload.get("board_ip") != host or payload.get("confirmed") is not True:
+            raise ValueError("请确认当前主板 IP 和切换槽位操作")
+        if not SLOT_LOCK.acquire(blocking=False):
+            return {"ok": False, "http_status": 409, "error": "正在切换槽位，请勿重复提交"}
+        try:
+            result = run_board_command(link, host, "/usr/bin/updateEngine --misc=other && reboot", "切换槽位")
+            if result.get("exit_code") == 255 or result.get("http_status") == 504:
+                result["error"] = "SSH 已断开或超时，切换结果未知。请等主板重新上线并核对槽位，勿重复提交。"
+            return result
+        finally:
+            SLOT_LOCK.release()
     if action == "fallback":
         if payload.get("board_ip") != host or type(payload.get("enabled")) is not bool:
             raise ValueError("展会模式必须指定当前主板和布尔值 enabled")
@@ -546,6 +617,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, query_board_status(self.server.link), head)
         if path == "/api/board/heading":
             return self.reply(200, query_board_heading(self.server.link), head)
+        if path == "/api/board/slot":
+            return self.reply(200, query_board_slot(self.server.link), head)
         if path == "/api/board/fallback":
             return self.reply(200, query_fallback(self.server.link), head)
         if path == "/api/boards":

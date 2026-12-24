@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Robot Lab · 实板联调监控台</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%234a6fa5'/%3E%3Cpath d='M12 15v10m16-10v10' stroke='%23fff' stroke-width='5'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/style.css?v=47">
+  <link rel="stylesheet" href="/style.css?v=50">
   <script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -16,7 +16,7 @@
     <div class="board-bar" aria-label="实板状态">
       <div class="board-switch">
         <button type="button" id="board-host-chip" class="status-chip board-chip" aria-haspopup="true" aria-expanded="false" aria-controls="board-menu" title="切换主板">
-          <span class="chip-label">主板 <span class="caret" aria-hidden="true">▾</span></span><strong id="board-host">检测中</strong>
+          <span class="chip-label">主板 <span class="caret" aria-hidden="true">▾</span><span id="board-slot" role="status">槽位 —</span></span><strong id="board-host">检测中</strong>
         </button>
         <div id="board-menu" class="board-menu" role="dialog" aria-label="选择主板" hidden>
           <div class="board-menu-head"><span>局域网内的机器人</span><button type="button" id="board-rescan" class="text-button">重新扫描</button></div>
@@ -47,6 +47,7 @@
         展会模式<input type="checkbox" role="switch" id="board-fallback" disabled aria-describedby="fallback-status">
         <span id="fallback-status" role="status">离线</span>
       </label>
+      <button id="slot-switch" type="button" class="primary sm danger" title="通过 SSH 切换当前主板的系统槽位并重启">切换槽位</button>
       <button id="board-toggle-btn" class="primary sm" title="启停板端 voiced 服务">启动语音</button>
     </div>
   </header>
@@ -111,6 +112,9 @@
           </div>
         </div>
         <div class="stage-tools">
+          <button id="ssh-terminal" type="button" class="icon-button" title="在本机终端通过 SSH 登录当前主板" aria-label="SSH 控制台">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
+          </button>
           <button id="camera-toggle" class="icon-button" title="摄像头：打开板端实时画面。读 ISP 的另一路输出（/dev/video12），visiond 继续运行" aria-label="摄像头">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="m16 10.5 5-3v9l-5-3"/></svg>
           </button>
@@ -327,7 +331,7 @@
       </div>
     </details>
   </main>
-  <script type="module" src="/app.js?v=64"></script>
+  <script type="module" src="/app.js?v=68"></script>
   <script type="module" src="/lib/camera-window.js?v=9"></script>
 </body>
 </html>

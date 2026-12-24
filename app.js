@@ -167,13 +167,22 @@ function renderDoaDirection(){
   const degrees=latestDoa.capturedAngle===null?doaDegrees(latestDoa.angle):Math.round(latestDoa.capturedAngle);
   const text=directions[Math.floor((latestDoa.angle+180+22.5)/45)%8]+' · '+degrees+'°';
   $('doa-direction').textContent=text;
-  $('doa-signal-status').textContent=latestDoa.offline?'已断开 · 上次方向':latestDoa.source==='board'?'最新声源方向':'本地模拟方向';
+  $('doa-signal-status').textContent=latestDoa.offline?'已断开 · 上次方向':
+    latestDoa.source==='fallback'?'展会模式切换 · 回正':latestDoa.source==='board'?'最新声源方向':'本地模拟方向';
   dial.title=text+'；前方 180°，左侧 270°，后方 360°，右侧 90°';
 }
 function observeDoa(angle,source,capturedAngle=null){
   doaRotation=angle;
   $('doa-pointer').style.transform='rotate('+doaRotation+'deg)';
   latestDoa={angle,source,capturedAngle,offline:false};renderDoaDirection();
+}
+function setBoardDirection(angle,source){
+  heading.setTarget(angle);
+  latestDoaSource=angle;
+  $('base-angle').textContent=Math.round(angle)+'°';
+  $('doa').value=angle;
+  $('base-target').textContent='目标 '+Math.round(angle)+'°';
+  observeDoa(angle,source,angle);
 }
 function disconnectDoa(){if(latestDoa){latestDoa.offline=true;renderDoaDirection();}}
 function resetDoaDirection(){latestDoa=null;latestDoaSource=null;$('base-angle').textContent='—';doaRotation=180;$('doa-pointer').style.transform='rotate(180deg)';$('doa-compass').title='';renderDoaDirection();}
@@ -667,7 +676,7 @@ async function syncFallback(host){
     if(revision!==fallbackRevision)return;
     if(response.ok&&data.board_ip===host&&typeof data.enabled==='boolean'){
       displayFallback(data.enabled,data.enabled?'已开':'已关',false);
-      return;
+      return data.enabled;
     }
   }catch{ /* Never assume that an unreadable board is in normal mode. */ }
   if(revision===fallbackRevision)displayFallback(null,'未知');
@@ -675,14 +684,16 @@ async function syncFallback(host){
 async function changeFallback(){
   const toggle=$('board-fallback'),host=onlineHost,enabled=toggle.checked;
   if(toggle.disabled||!host||host!==boardListing.current)return;
-  const revision=++fallbackRevision;
+  const revision=++fallbackRevision,previousHeading=heading.revision;
   displayFallback(enabled,'设置中');
   const result=await callBoardControl({cmd:'fallback',enabled,board_ip:host});
   if(revision!==fallbackRevision||host!==boardListing.current)return;
   if(!result.ok)showError(result.error||'展会模式设置失败');
-  await syncFallback(host);
-  if(host===onlineHost&&!toggle.disabled&&result.ok&&toggle.checked!==enabled)
-    showError('展会模式未生效，已显示主板实际状态');
+  const confirmed=await syncFallback(host);
+  if(!result.ok||confirmed===undefined||host!==onlineHost||host!==boardListing.current)return;
+  if(confirmed!==enabled)return showError('展会模式未生效，已显示主板实际状态');
+  // The board recenters on either transition. Preserve newer live or manual targets.
+  if(heading.revision===previousHeading)setBoardDirection(180,'fallback');
 }
 
 async function syncBoardHeading(host) {
@@ -716,7 +727,7 @@ async function syncBoardHeading(host) {
 function updateBoardStatusUI(st) {
   if(fixedLogAbort&&((st.board_ip&&st.board_ip!==boardListing.current)||st.board_online===false||st.auth_required))stopFixedLog('主板连接已变化，请重新开始');
   if(st.board_ip&&boardListing.current&&st.board_ip!==boardListing.current){latestDoaSource=null;$('base-angle').textContent='—';}
-  if(st.board_online===false&&latestDoa?.source==='board')disconnectDoa();
+  if(st.board_online===false&&['board','fallback'].includes(latestDoa?.source))disconnectDoa();
   for(const key of ['services','board_online','auth_required'])if(key in st)serviceStatus[key]=st[key];
   if(st.board_online===true&&!st.auth_required)serviceStatus.auth_required=false;
   if(st.service_cpu)serviceCpu=st.service_cpu;
@@ -1106,12 +1117,7 @@ function incoming(event) {
   if (event.type === 'doa_observed') {
     const angle=event.src_global_deg;
     if(typeof angle!=='number'||!Number.isFinite(angle)||angle<0||angle>360)throw new Error('无效的 src_global_deg');
-    latestDoaSource=angle;
-    $('base-angle').textContent=Math.round(angle)+'°';
-    heading.setTarget(angle);
-    $('doa').value=angle;
-    $('base-target').textContent='目标 '+Math.round(angle)+'°';
-    observeDoa(angle,event.source,angle);
+    setBoardDirection(angle,event.source);
     return;
   }
   if (event.type === 'metric') { recordMetric(event); return; }

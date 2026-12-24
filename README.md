@@ -184,7 +184,7 @@ Windows、macOS 和 Ubuntu 均可在页面左上角「主板」扫描局域网�
 
 **基座测试**：输入角度（0～360，可带小数）、速度（0～300 的整数，默认 210），选择方向 `0`（默认，forward）或 `1`（reverse），点击「发送」。例如角度 `100`、速度 `200`、方向 `1` 会执行 `robotctl robot base-rotate 100 --speed 200 --reverse`；方向 `0` 不追加 `--reverse`。发送期间锁定表单，结束后显示板端 stdout/stderr，参数保留以便再次测试。请求携带当前主板 IP，服务端再次校验参数。命令提交成功后，网页底座从当前仿真位置转到本次绝对目标角度（与 robotd 一致，小数截为整数，保留 360° 端点）；网页预览优先遵守 0°～360° 的范围，按当前角度与目标角度之差转动，不为正反向绕过端点；下发到板端的方向参数保持所选值。失败或旧主板的响应不会启动仿真。仿真沿用网页的预览转速，不将板端速度数值直接当作度/秒；它不是实际到位反馈，也不改写声源 DOA 方位盘。新的 DOA、基座测试、停止或复位可覆盖当前预览。
 
-顶栏「展会模式」在连接主板时通过 `robotctl fallback status --json` 读取状态。打开时发送 `robotctl fallback on`，关闭时发送 `robotctl fallback off`，随后回读确认。设置在主板重启后保留。离线或状态未知时开关禁用。
+顶栏「展会模式」在连接主板时通过 `robotctl fallback status --json` 读取状态。打开时发送 `robotctl fallback on`，关闭时发送 `robotctl fallback off`，随后回读确认。开启和关闭成功后，模型与 DOA 方位盘均回正到 180°，不另发基座指令。仅查询开关状态不会触发回正。设置在主板重启后保留。离线或状态未知时开关禁用。
 
 板端写操作包括：展会模式、服务清单内 Robot daemon 的 stop/restart、顶栏 voiced 启停、音量、亮度、风扇，以及舵机测试明确选择的单个预设动作或提交的基座旋转。`POST /api/board/control` 可传 `{"cmd":"stop","service":"taskd","board_ip":"192.168.0.8"}`；`service` 省略时兼容原来的 voiced 操作，`board_ip` 用于拒绝主板切换后过期的请求。
 

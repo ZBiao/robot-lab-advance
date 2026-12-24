@@ -1303,3 +1303,50 @@ test('late exhibition status cannot overwrite an unknown state on another board'
   assert.equal(app.get('board-fallback').disabled,true);
   assert.equal(app.get('fallback-status').textContent,'未知');
 });
+
+test('both exhibition transitions recenter the model and dial without sending a rotation',async()=>{
+  const board_ip='192.0.2.8';
+  let enabled=false;
+  const app=await launch({fallbackHandler:()=>({board_ip,enabled}),controlHandler:async request=>{
+    enabled=request.enabled;
+    return {ok:true};
+  }});
+  const toggle=app.get('board-fallback');
+  app.signal({type:'board_status',board_ip,board_online:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  for(const angle of [90,270]){
+    app.signal({type:'doa_observed',source:'board',src_global_deg:angle});
+    app.frame(2);
+    assert.equal(app.heading.current,angle);
+    toggle.checked=!enabled;
+    await toggle.onchange();
+    assert.equal(app.heading.target,180);
+    assert.equal(app.get('doa-pointer').style.transform,'rotate(180deg)');
+    assert.equal(app.get('doa-direction').textContent,'前方 · 180°');
+    assert.equal(app.get('base-angle').textContent,'180°');
+    assert.match(app.get('doa-signal-status').textContent,/回正/);
+    app.frame(2);
+    assert.equal(app.controller.view.heading,180);
+  }
+  assert.deepEqual(app.controls.map(c=>c.cmd),['fallback','fallback']);
+});
+
+test('a mismatched mode or newer live DOA prevents a stale recenter',async()=>{
+  const board_ip='192.0.2.8';
+  let enabled=false;
+  const app=await launch({fallbackHandler:()=>({board_ip,enabled}),controlHandler:async()=>({ok:true})});
+  app.signal({type:'board_status',board_ip,board_online:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  const toggle=app.get('board-fallback');
+  app.signal({type:'doa_observed',source:'board',src_global_deg:77});
+  toggle.checked=true;
+  await toggle.onchange();
+  assert.equal(app.heading.target,77);
+  enabled=true;
+  toggle.checked=true;
+  const pending=toggle.onchange();
+  app.signal({type:'doa_observed',source:'board',src_global_deg:240});
+  await pending;
+  assert.equal(app.heading.target,240);
+  assert.equal(app.get('doa-pointer').style.transform,'rotate(240deg)');
+});

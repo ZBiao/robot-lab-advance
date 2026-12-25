@@ -1240,7 +1240,35 @@ async function switchSlot(){
   }
 }
 
+async function toggleAdbNetwork(){
+  const button=$('wifi-toggle');
+  if(button.disabled)return;
+  button.disabled=true;
+  const request=async payload=>{
+    const response=await fetch('/api/adb/network',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw new Error(data.error||'ADB 网络操作失败');
+    button.classList.toggle('active',data.enabled);
+    button.classList.toggle('offline',!data.enabled);
+    button.title='ADB '+data.serial+' · 上次读取网络已'+(data.enabled?'开启':'关闭')+'，点击重新查询并切换';
+    return data;
+  };
+  try{
+    const {serial,enabled}=await request({});
+    const action=enabled?'关闭':'开启';
+    const warning=enabled?'将关闭 NetworkManager 管理的 Wi-Fi 和有线网络，SSH 和无线 ADB 可能断开。请确保可以通过 USB ADB 恢复。':'将开启 NetworkManager 管理的网络，包括 Wi-Fi 和有线网络。';
+    if(!window.confirm(action+'网络？\n\nADB 设备：'+serial+'（独立于网页选择的主板 IP）\n'+warning))return;
+    await request({serial,enabled:!enabled});
+    log({type:'adb_network',source:'local'},'ADB 网络已'+action+' · '+serial);
+  }catch(error){
+    button.classList.remove('active','offline');
+    button.title='ADB 网络状态未知，点击重新查询';
+    showError(error.message);
+  }finally{button.disabled=false;}
+}
+
 function wireControls() {
+  $('wifi-toggle').onclick=toggleAdbNetwork;
   $('ssh-terminal').onclick=async()=>{
     const button=$('ssh-terminal'),host=boardListing.current;
     if(button.disabled)return;

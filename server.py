@@ -358,6 +358,50 @@ def query_fallback(link):
     return {"board_ip": host, "enabled": None, "error": result.get("error", "无法识别展会模式状态")}
 
 
+NETWORK_LOCK = threading.Lock()
+
+
+def adb_network(payload):
+    """Read or set NetworkManager networking on one explicitly identified ADB device."""
+    if payload and (type(payload.get("enabled")) is not bool or not payload.get("serial")):
+        raise ValueError("请先确认 ADB 设备和网络开关状态")
+    if not NETWORK_LOCK.acquire(blocking=False):
+        return {"ok": False, "error": "正在处理 ADB 网络操作，请稍后重试"}
+    try:
+        def run(*args):
+            proc = subprocess.run(["adb", *args], capture_output=True, timeout=12)
+            if proc.returncode:
+                detail = (proc.stderr or proc.stdout).decode(errors="replace").strip()[:200]
+                raise OSError(detail or "ADB 命令失败")
+            return proc.stdout.decode(errors="replace")
+
+        rows = [line.split() for line in run("devices").splitlines()]
+        serials = [row[0] for row in rows if len(row) == 2 and row[1] == "device"]
+        if not serials:
+            return {"ok": False, "error": "未找到在线 ADB 设备，请检查 USB 连接和调试授权"}
+        if len(serials) != 1:
+            return {"ok": False, "error": "请只连接一台在线 ADB 设备，再打开网络开关"}
+        serial = serials[0]
+        command = ["-s", serial, "shell", "nmcli", "networking"]
+        if payload:
+            if payload["serial"] != serial:
+                return {"ok": False, "error": "ADB 设备已变化，请重新确认"}
+            run(*command, "on" if payload["enabled"] else "off")
+        state = board_agent.ANSI.sub("", run(*command)).strip()
+        if state not in ("enabled", "disabled"):
+            return {"ok": False, "error": "无法确认 NetworkManager 网络状态"}
+        enabled = state == "enabled"
+        if payload and enabled != payload["enabled"]:
+            return {"ok": False, "error": "网络状态未按预期变化，请重新查询"}
+        return {"ok": True, "serial": serial, "enabled": enabled}
+    except FileNotFoundError:
+        return {"ok": False, "error": "未找到 adb，请安装 Android Platform Tools 并加入 PATH"}
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "error": f"无法确认网络状态，请检查 ADB 连接：{exc}"}
+    finally:
+        NETWORK_LOCK.release()
+
+
 SLOT_LOCK = threading.Lock()
 
 
@@ -531,7 +575,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.reply(403, {"ok": False, "error": "Local host only"})
         req_path = urlsplit(self.path).path
-        if req_path not in ("/api/events", "/api/board/control", "/api/board/select", "/api/camera", "/api/board/log-stream"):
+        if req_path not in ("/api/events", "/api/board/control", "/api/board/select", "/api/camera", "/api/board/log-stream", "/api/adb/network"):
             self.close_connection = True
             return self.reply(404, {"ok": False, "error": "Unknown endpoint"})
         origin = self.headers.get("Origin")
@@ -557,6 +601,9 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw)
             if req_path != "/api/events" and not isinstance(payload, dict):
                 raise ValueError("Board payload must be a JSON object")
+            if req_path == "/api/adb/network":
+                result = adb_network(payload)
+                return self.reply(200 if result["ok"] else 502, result)
             if req_path == "/api/board/log-stream":
                 try:
                     return log_stream.stream(self, payload.get("commands", payload.get("command")), payload.get("board_ip"))

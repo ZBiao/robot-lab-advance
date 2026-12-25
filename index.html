@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Robot Lab · 实板联调监控台</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%234a6fa5'/%3E%3Cpath d='M12 15v10m16-10v10' stroke='%23fff' stroke-width='5'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/style.css?v=50">
+  <link rel="stylesheet" href="/style.css?v=52">
   <script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -112,6 +112,9 @@
           </div>
         </div>
         <div class="stage-tools">
+          <button id="wifi-toggle" type="button" class="icon-button" title="通过 ADB 查看和开关网络（含 Wi-Fi 和有线网络）" aria-label="Wi-Fi 网络开关">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8.5 16a5.5 5.5 0 0 1 7 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/><path class="wifi-slash" d="M3 3l18 18"/></svg>
+          </button>
           <button id="ssh-terminal" type="button" class="icon-button" title="在本机终端通过 SSH 登录当前主板" aria-label="SSH 控制台">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
           </button>
@@ -331,7 +334,7 @@
       </div>
     </details>
   </main>
-  <script type="module" src="/app.js?v=68"></script>
+  <script type="module" src="/app.js?v=69"></script>
   <script type="module" src="/lib/camera-window.js?v=9"></script>
 </body>
 </html>

@@ -76,6 +76,33 @@ def done(stdout, rc=0):
     return server.subprocess.CompletedProcess([], rc, stdout=stdout)
 
 
+class AdbNetworkTests(unittest.TestCase):
+    @mock.patch.object(server.subprocess, "run")
+    def test_read_and_switch_network(self, run):
+        device = done(b"List of devices attached\nABC\tdevice\n")
+        run.side_effect = [device, done(b"\x1b[32menabled\x1b[0m\r\n")]
+        self.assertEqual(server.adb_network({}), {"ok": True, "serial": "ABC", "enabled": True})
+        prefix = ["adb", "-s", "ABC", "shell", "nmcli", "networking"]
+        self.assertEqual(run.call_args.args[0], prefix)
+        for enabled, command, state in [(False, "off", b"disabled"), (True, "on", b"enabled")]:
+            run.reset_mock()
+            run.side_effect = [device, done(b""), done(state)]
+            result = server.adb_network({"serial": "ABC", "enabled": enabled})
+            self.assertEqual(result["enabled"], enabled)
+            self.assertEqual([c.args[0] for c in run.call_args_list], [["adb", "devices"], prefix+[command], prefix])
+
+    @mock.patch.object(server.subprocess, "run")
+    def test_no_network_write_for_changed_or_ambiguous_device(self, run):
+        with self.assertRaises(ValueError):
+            server.adb_network({"serial": "ABC", "enabled": "off"})
+        run.assert_not_called()
+        for rows in [b"", b"ABC\tunauthorized", b"DEF\tdevice", b"ABC\tdevice\nDEF\tdevice"]:
+            run.reset_mock()
+            run.return_value = done(rows)
+            self.assertFalse(server.adb_network({"serial": "ABC", "enabled": False})["ok"])
+            self.assertEqual(run.call_count, 1)
+
+
 class TerminalTests(unittest.TestCase):
     @mock.patch.object(server, "open_ssh_terminal")
     def test_selected_host_only(self, launch):

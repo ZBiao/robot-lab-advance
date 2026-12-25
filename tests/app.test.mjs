@@ -107,7 +107,7 @@ function makeDOM() {
   return {document, nodes};
 }
 
-async function launch({slotHandler=null,fallbackHandler=null,headingHandler=null,failFetch=false,controlHandler=null,logHandler=null,storage=null}={}) {
+async function launch({networkHandler=null,slotHandler=null,fallbackHandler=null,headingHandler=null,failFetch=false,controlHandler=null,logHandler=null,storage=null}={}) {
   const {document, nodes} = makeDOM();
   const streams = [], posts = [], controls = [], window = new Events();
   let clock = 0, raf = null, reloadCount = 0;
@@ -132,6 +132,7 @@ async function launch({slotHandler=null,fallbackHandler=null,headingHandler=null
     requestAnimationFrame: callback => { raf = callback; return 1; },
     fetch: async (url, options) => {
       if (failFetch) throw new TypeError('Failed to fetch');
+      if (url === '/api/adb/network') return {ok:true,json:async()=>networkHandler(JSON.parse(options.body))};
       if (url === '/api/board/slot') return {ok:true,json:async()=>slotHandler?.()??{}};
       if (url === '/api/board/fallback') return {ok:true,json:async()=>fallbackHandler?.()??{}};
       if (url === '/api/board/heading') return {ok:true,json:async()=>headingHandler?.()??{}};
@@ -1414,4 +1415,26 @@ test('slot follows actual boot, reconnect and selected host, ignoring late resul
   assert.equal(calls,4);
   assert.equal(badge.textContent,'槽位 B');
   assert.equal(app.controls.length,0);
+});
+
+test('ADB networking checks the selected serial and works without an SSH connection',async()=>{
+  let enabled=true;
+  const requests=[];
+  const app=await launch({networkHandler:payload=>{
+    requests.push(payload);
+    enabled=payload.enabled??enabled;
+    return {ok:true,serial:'ABC',enabled};
+  }});
+  const button=app.get('wifi-toggle');
+  app.window.confirm=message=>{assert.match(message,/ABC/);assert.match(message,/有线网络/);return false;};
+  await button.click();
+  assert.deepEqual(requests,[{}]);
+  app.window.confirm=()=>true;
+  const pending=button.click();
+  button.click();
+  await pending;
+  assert.ok(button.classList.contains('offline'));
+  await button.click();
+  assert.ok(button.classList.contains('active'));
+  assert.deepEqual(requests,[{},{},{serial:'ABC',enabled:false},{},{serial:'ABC',enabled:true}]);
 });
